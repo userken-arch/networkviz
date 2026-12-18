@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>networkviz</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff;
+  --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --s1:#257de0; --s2:#f47230; --s3:#00b894; --s4:#f2a600; --s5:#ee7fac; --s6:#008a17; --s7:#6a4ce2; --s8:#ec4647;
+  --other: #a8a8a8; --hover: rgba(11,11,11,0.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --page:#0b0b0b; --surface-1:#191919; --text-primary:#efefef; --text-secondary:#9c9c9c;
+    --grid:#303030; --axis:#474747; --border: rgba(255,255,255,0.10);
+    --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263;
+    --other:#5c5c5c; --hover: rgba(255,255,255,0.05);
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --page:#0b0b0b; --surface-1:#191919; --text-primary:#efefef; --text-secondary:#9c9c9c;
+  --grid:#303030; --axis:#474747; --border: rgba(255,255,255,0.10);
+  --s1:#338ced; --s2:#e76624; --s3:#00a888; --s4:#d28e05; --s5:#e24d8b; --s6:#0aac23; --s7:#9887ef; --s8:#eb6263;
+  --other:#5c5c5c; --hover: rgba(255,255,255,0.05);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body.viz-root { background: var(--page); color: var(--text-primary);
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display:flex; align-items:center; gap:24px; padding:14px 20px; flex-wrap:wrap;
+  border-bottom:1px solid var(--border); background:var(--surface-1); position:sticky; top:0; z-index:5; }
+header h1 { font-size:15px; margin:0; font-weight:600; }
+.stat { display:flex; flex-direction:column; }
+.stat .k { font-size:11px; color:var(--text-secondary); }
+.stat .v { font-size:20px; font-weight:600; }
+.controls { margin-left:auto; display:flex; gap:12px; align-items:center; color:var(--text-secondary); }
+.controls label { display:flex; gap:4px; align-items:center; cursor:pointer; }
+button { font:inherit; color:var(--text-primary); background:var(--surface-1); border:1px solid var(--border);
+  border-radius:6px; padding:4px 10px; cursor:pointer; }
+main { padding:16px 20px; display:grid; gap:16px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+section { background:var(--surface-1); border:1px solid var(--border); border-radius:10px; padding:14px 16px; min-width:0; }
+section.full { grid-column: 1 / -1; }
+section h2 { font-size:13px; font-weight:600; margin:0 0 2px; }
+section .sub { color:var(--text-secondary); font-size:12px; margin:0 0 10px; }
+.legend { display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--text-secondary); margin:0 0 8px; }
+.legend span { display:inline-flex; align-items:center; gap:5px; }
+.sw { width:10px; height:10px; border-radius:3px; display:inline-block; }
+.swl { width:14px; height:2px; display:inline-block; border-radius:1px; }
+.num { font-variant-numeric: tabular-nums; }
+.muted { color:var(--text-secondary); }
+
+/* interface lanes */
+.lanegroup { margin-bottom:10px; }
+.lanegroup h3 { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--text-secondary);
+  margin:10px 0 4px; font-weight:600; }
+.lane { display:grid; grid-template-columns: 170px 150px 1fr 70px; gap:12px; align-items:center;
+  padding:4px 6px; border-radius:6px; }
+.lane:hover { background:var(--hover); }
+.lane.down { opacity:.45; }
+.lane .nm { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lane .ip { font-size:11px; color:var(--text-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lane .rates { font-size:12px; }
+.lane canvas { width:100%; height:34px; display:block; }
+.lane .cc { text-align:right; font-size:12px; color:var(--text-secondary); }
+
+/* flow graph */
+#flow { width:100%; display:block; }
+#flow text { fill: var(--text-primary); font-size:11px; }
+#flow .colh { fill: var(--text-secondary); font-size:11px; font-weight:600; }
+#flow .link { fill:none; stroke-opacity:.35; }
+#flow .link:hover, #flow .link.hl { stroke-opacity:.8; }
+#flow .node rect { rx:2; }
+
+/* charts */
+.chart { position:relative; }
+.chart canvas { width:100%; height:220px; display:block; }
+.tip { position:absolute; pointer-events:none; background:var(--surface-1); border:1px solid var(--border);
+  box-shadow:0 2px 10px rgba(0,0,0,.15); border-radius:6px; padding:6px 8px; font-size:12px; display:none;
+  z-index:10; white-space:nowrap; }
+.tip .row { display:flex; gap:6px; align-items:center; justify-content:space-between; }
+.tip .row b { font-weight:600; margin-left:12px; }
+
+/* tables */
+.tablebar { display:flex; gap:10px; align-items:center; margin-bottom:8px; }
+.tablebar input { font:inherit; padding:4px 8px; border:1px solid var(--border); border-radius:6px;
+  background:var(--surface-1); color:var(--text-primary); width:280px; }
+.tablewrap { max-height:460px; overflow:auto; }
+table { border-collapse:collapse; width:100%; font-size:12px; }
+th { text-align:left; font-weight:600; color:var(--text-secondary); position:sticky; top:0; background:var(--surface-1);
+  cursor:pointer; user-select:none; padding:5px 8px; border-bottom:1px solid var(--axis); white-space:nowrap; }
+th.r, td.r { text-align:right; }
+td { padding:4px 8px; border-bottom:1px solid var(--grid); white-space:nowrap; max-width:340px; overflow:hidden; text-overflow:ellipsis; }
+tr:hover td { background:var(--hover); }
+th .arrow { font-size:10px; }
+.dot { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; vertical-align:middle; }
+.err { color: #dc3c3d; }
+
+/* tabs */
+.tabs { display:flex; gap:2px; background:var(--hover); padding:2px; border-radius:8px; }
+.tabs button { border:none; background:transparent; padding:5px 14px; border-radius:6px; color:var(--text-secondary); }
+.tabs button.on { background:var(--surface-1); color:var(--text-primary); box-shadow:0 1px 2px rgba(0,0,0,.12); font-weight:600; }
+.hidden { display:none !important; }
+body.ov .dt-only { display:none !important; }
+
+/* overview */
+#overview { padding:20px; max-width:1280px; margin:0 auto; display:flex; flex-direction:column; gap:16px; }
+.summary { font-size:20px; line-height:1.45; font-weight:500; }
+.summary b { font-weight:700; }
+.summary .muted { font-size:14px; font-weight:400; display:block; margin-top:4px; }
+.path { display:flex; align-items:center; gap:0; overflow-x:auto; padding:4px 2px 8px; }
+.stage { flex:1 1 0; min-width:150px; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:var(--surface-1); }
+.stage.wide { flex:2.4 1 0; min-width:330px; }
+.stage .t { font-weight:700; font-size:14px; }
+.stage .d { color:var(--text-secondary); font-size:12px; margin:2px 0 8px; min-height:32px; }
+.stage .r { font-size:13px; }
+.arrow { flex:0 0 34px; display:flex; align-items:center; justify-content:center; }
+.arrow svg { overflow:visible; }
+.exits { display:grid; grid-template-columns:repeat(auto-fill, minmax(70px,1fr)); gap:4px; }
+.exit { border-radius:6px; padding:4px 6px; font-size:11px; border:1px solid var(--border); cursor:default; }
+.exit .n { font-weight:600; }
+.exit .v { font-variant-numeric:tabular-nums; }
+.cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(380px,1fr)); gap:12px; }
+.card { border:1px solid var(--border); border-radius:10px; padding:12px 14px; background:var(--surface-1); }
+.card .hd { display:flex; align-items:baseline; gap:8px; }
+.card .nm { font-weight:700; font-size:15px; }
+.card .tag { font-size:11px; color:var(--text-secondary); border:1px solid var(--border); border-radius:4px; padding:0 5px; }
+.card .big { margin-left:auto; font-size:15px; font-weight:600; white-space:nowrap; }
+.card canvas { width:100%; height:36px; display:block; margin:6px 0; }
+.dest { display:grid; grid-template-columns: 1fr auto; gap:2px 10px; font-size:12.5px; padding:3px 0; border-top:1px solid var(--grid); }
+.dest .w { color:var(--text-secondary); font-size:11.5px; grid-column:1 / -1; }
+.idle { color:var(--text-secondary); font-size:13px; }
+.chip { display:inline-block; border:1px solid var(--border); border-radius:12px; padding:1px 8px; margin:2px 4px 2px 0; font-size:12px; color:var(--text-primary); }
+details.help { color:var(--text-secondary); font-size:13px; }
+details.help summary { cursor:pointer; color:var(--text-primary); font-weight:600; }
+details.help dt { font-weight:600; color:var(--text-primary); margin-top:8px; }
+details.help dd { margin:2px 0 0 0; }
+h2.big { font-size:15px; margin:4px 0 0; }
+@media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body class="viz-root ov">
+<header>
+  <h1>networkviz</h1>
+  <div class="tabs"><button id="tab-ov" class="on">Overview</button><button id="tab-dt">Details</button></div>
+  <div class="stat dt-only"><span class="k">Uplink ↓ in</span><span class="v num" id="tot-in">–</span></div>
+  <div class="stat dt-only"><span class="k">Uplink ↑ out</span><span class="v num" id="tot-out">–</span></div>
+  <div class="stat dt-only"><span class="k">Connections</span><span class="v num" id="tot-conns">–</span></div>
+  <div class="stat dt-only"><span class="k">Apps</span><span class="v num" id="tot-apps">–</span></div>
+  <div class="controls">
+    <label class="dt-only"><input type="checkbox" id="show-lo"> show host-internal</label>
+    <button id="pause">Pause</button>
+    <button id="theme" title="Toggle light/dark">◐</button>
+    <span id="status" class="muted">connecting…</span>
+  </div>
+</header>
+<div id="overview">
+  <div class="summary" id="ov-summary">Starting up…</div>
+  <section style="padding:14px 16px">
+    <h2 class="big">How traffic leaves this computer</h2>
+    <p class="sub">Live, left to right. Your apps hand traffic to the proxy tunnel; the proxy sends it out through one of the exit interfaces; everything then goes through VLAN 20 and the network card. Arrows get thicker with more traffic.</p>
+    <div class="path" id="ov-path"></div>
+    <div class="idle" id="ov-bypass"></div>
+  </section>
+  <div>
+    <h2 class="big">What's using the network right now</h2>
+    <p class="sub" style="margin-top:2px">Apps that moved data in the last ~10 seconds. Speeds are smoothed over a few seconds. ↓ = downloading, ↑ = uploading.</p>
+    <div class="cards" id="ov-cards"></div>
+    <p class="idle" id="ov-idle"></p>
+  </div>
+  <details class="help"><summary>What am I looking at?</summary><dl>
+    <dt>rawtun0 (proxy tunnel)</dt><dd>A virtual network device. Apps on this computer send their traffic into it, and the sing-box proxy service picks it up and decides where it goes.</dd>
+    <dt>Exits: rawtest1 … rawtest11</dt><dd>Eleven virtual network cards (macvlans), each with its own address on VLAN 20. The proxy spreads outgoing connections across them. A lit tile is one carrying traffic right now.</dd>
+    <dt>VLAN 20 / network card</dt><dd>Every exit sits on VLAN 20, which runs over your physical Ethernet card enp0s31f6. All internet traffic ends up passing through both, so their numbers are the true total.</dd>
+    <dt>"via proxy"</dt><dd>The app's connection went into the tunnel and the proxy made a matching connection out of an exit. The two are joined here so each download shows once, under the app that asked for it.</dd>
+    <dt>Destinations</dt><dd>Names like Google or Cloudflare come from reverse DNS or well-known address ranges; otherwise the raw address is shown.</dd>
+    <dt>Why speeds can be missing</dt><dd>The kernel only counts bytes per connection for TCP. UDP (including QUIC, which browsers use a lot) shows up as a connection with no per-app speed; its bytes still count in the path totals above.</dd>
+  </dl></details>
+</div>
+<main id="details" class="hidden">
+  <section class="full">
+    <h2>Flow: application → interface → remote host</h2>
+    <p class="sub">Band width = current throughput (TCP); idle or UDP flows are drawn as hairlines. Host-internal legs are hidden unless “show host-internal” is on. Hover a band for details.</p>
+    <div class="chart"><svg id="flow" height="420"></svg><div class="tip" id="flow-tip"></div></div>
+  </section>
+
+  <section>
+    <h2>Per-application throughput, last 5 min</h2>
+    <p class="sub">TCP bytes in + out per second, stacked. Host-internal legs (loopback, tun peer) are excluded; traffic relayed by a local proxy is counted once for the app and once for the proxy.</p>
+    <div class="legend" id="app-legend"></div>
+    <div class="chart"><canvas id="app-chart"></canvas><div class="tip" id="app-tip"></div></div>
+  </section>
+
+  <section>
+    <h2>Applications</h2>
+    <p class="sub">Owner comes from the socket (your own processes) or from its systemd cgroup (other users' services).</p>
+    <div class="tablewrap" style="max-height:290px"><table id="apps-table"></table></div>
+  </section>
+
+  <section class="full">
+    <h2>Interface lanes</h2>
+    <div class="legend"><span><i class="swl" style="background:var(--s1)"></i>rx (in)</span>
+      <span><i class="swl" style="background:var(--s2)"></i>tx (out)</span>
+      <span class="muted">last 2 min, each lane on its own scale (peak shown at right of the rates). Counters from /sys/class/net.</span></div>
+    <div id="lanes"></div>
+    <div class="tip" id="lane-tip" style="position:fixed"></div>
+  </section>
+
+  <section class="full">
+    <h2>Connections</h2>
+    <div class="tablebar"><input id="filter" placeholder="filter: app, host, ip, interface, port…">
+      <span class="muted" id="conn-count"></span></div>
+    <div class="tablewrap"><table id="conn-table"></table></div>
+  </section>
+</main>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ utils
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+function fmtRate(b) {
+  if (b == null) return "–";
+  if (b < 1) return "0 B/s";
+  const u = ["B/s","KB/s","MB/s","GB/s"]; let i = 0;
+  while (b >= 1000 && i < u.length-1) { b /= 1000; i++; }
+  return (b >= 100 ? b.toFixed(0) : b >= 10 ? b.toFixed(1) : b.toFixed(2)) + " " + u[i];
+}
+function fmtBytes(b) {
+  if (b == null) return "–";
+  const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while (b >= 1000 && i < u.length-1) { b /= 1000; i++; }
+  return (i === 0 ? b.toFixed(0) : b.toFixed(1)) + " " + u[i];
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+// Color follows the entity: an app keeps the slot it first got. Max 7 named slots; rest = Other.
+const SLOTS = ["--s1","--s2","--s3","--s4","--s5","--s6","--s7"];
+const appSlot = new Map();
+function appColor(app) {
+  const k = appSlot.get(app);
+  return k ? css(k) : css("--other");
+}
+function assignSlots(rankedApps) {
+  // give free slots to the top apps that don't have one yet
+  const used = new Set(appSlot.values());
+  for (const a of rankedApps) {
+    if (appSlot.has(a)) continue;
+    const free = SLOTS.find(s => !used.has(s));
+    if (!free) break;
+    appSlot.set(a, free); used.add(free);
+  }
+}
+
+function setupCanvas(cv, h) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth;
+  if (cv.width !== Math.round(w*dpr) || cv.height !== Math.round(h*dpr)) {
+    cv.width = Math.round(w*dpr); cv.height = Math.round(h*dpr);
+  }
+  const ctx = cv.getContext("2d");
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  return [ctx, w, h];
+}
+
+// ------------------------------------------------------------------ state
+let snap = null, paused = false;
+const showLo = () => $("show-lo").checked;
+
+$("pause").onclick = () => { paused = !paused; $("pause").textContent = paused ? "Resume" : "Pause"; };
+$("theme").onclick = () => {
+  const cur = document.documentElement.dataset.theme ||
+    (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  document.documentElement.dataset.theme = cur === "dark" ? "light" : "dark";
+  if (snap) render(snap);
+};
+$("show-lo").onchange = () => snap && render(snap);
+$("filter").oninput = () => snap && renderConns(snap);
+window.addEventListener("resize", () => snap && render(snap));
+
+async function poll() {
+  try {
+    const r = await fetch("/api/snapshot", {cache: "no-store"});
+    const s = await r.json();
+    if (s.ready) {
+      if (!paused) { snap = s; render(s); }
+      $("status").textContent = (paused ? "paused · " : "live · ") + new Date(s.time*1000).toLocaleTimeString();
+      $("status").className = "muted";
+    } else $("status").textContent = "warming up…";
+  } catch (e) {
+    $("status").textContent = "collector unreachable"; $("status").className = "err";
+  }
+  setTimeout(poll, 1000);
+}
+
+// ------------------------------------------------------------------ render
+// ------------------------------------------------------------------ overview
+let tab = "ov";
+$("tab-ov").onclick = () => setTab("ov");
+$("tab-dt").onclick = () => setTab("dt");
+function setTab(t) {
+  tab = t;
+  $("tab-ov").classList.toggle("on", t==="ov"); $("tab-dt").classList.toggle("on", t==="dt");
+  document.body.classList.toggle("ov", t==="ov");
+  $("overview").classList.toggle("hidden", t!=="ov"); $("details").classList.toggle("hidden", t!=="dt");
+  if (snap) render(snap);
+}
+const ema = new Map();   // smoothed rates, key -> [in, out]
+function smooth(key, inR, outR) {
+  const p = ema.get(key) || [inR, outR];
+  const v = [p[0]*0.6 + inR*0.4, p[1]*0.6 + outR*0.4];
+  ema.set(key, v); return v;
+}
+function prettyApp(a, proxies) {
+  if (proxies.includes(a)) return {name: a.replace(/\.service$/,"").replace(/^raw-pool-/,""), tag:"proxy's own traffic"};
+  if (a.endsWith(".service")) return {name: a.replace(/\.service$/,""), tag:"system service"};
+  if (a.startsWith("user:")) return {name: a.slice(5), tag:"user"};
+  return {name: a, tag: ""};
+}
+function heat(rate, max) {   // sequential blue for exit tiles
+  if (rate < 1000) return ["transparent", "var(--text-secondary)"];
+  const ramp = ["#cce3fd","#9dc8f7","#6aabf1","#338ced","#2370cd","#1757ac"];
+  const k = Math.min(ramp.length-1, Math.floor((Math.log10(rate)-3)/Math.max(0.5, Math.log10(max)-3)*ramp.length));
+  return [ramp[Math.max(0,k)], k >= 3 ? "#ffffff" : "#191919"];
+}
+function arrow(rate, max) {
+  const w = rate < 50 ? 1.5 : 2 + 10*Math.min(1, Math.log10(rate+1)/Math.log10(max+10));
+  const c = rate < 50 ? css("--axis") : css("--s1");
+  return `<div class="arrow"><svg width="30" height="24"><path d="M2 12 H22" stroke="${c}" stroke-width="${w}" stroke-linecap="round"/><path d="M20 5 L28 12 L20 19" fill="none" stroke="${c}" stroke-width="2.5" stroke-linejoin="round"/></svg></div>`;
+}
+function renderOverview(s) {
+  const proxies = s.proxies || [];
+  const by = {}; for (const i of s.ifaces) by[i.name] = i;
+  const kinds = (k) => s.ifaces.filter(i => i.kind === k);
+  const sm = (i) => smooth("if:"+i.name, i.rx_rate, i.tx_rate);
+  const phys = kinds("physical").filter(i=>i.state!=="DOWN"), vlans = kinds("vlan"), macs = kinds("macvlan"), tuns = kinds("tun");
+  const sum = (list) => list.reduce((a,i)=>{ const v = sm(i); return [a[0]+v[0], a[1]+v[1]]; }, [0,0]);
+  const P = sum(phys), V = sum(vlans), M = sum(macs), T = sum(tuns);
+  const max = Math.max(P[0]+P[1], 1000);
+
+  // journeys -> smoothed, grouped by app
+  const apps = {};
+  for (const j of s.journeys || []) {
+    const [i, o] = smooth("j:"+j.app+"|"+j.dest, j.in_rate, j.out_rate);
+    const a = apps[j.app] ||= {app:j.app, in:0, out:0, conns:0, dests:[]};
+    a.in += i; a.out += o; a.conns += j.conns; a.dests.push({...j, in:i, out:o});
+  }
+  const active = Object.values(apps).filter(a => a.in + a.out > 100).sort((a,b)=>(b.in+b.out)-(a.in+a.out));
+  const idle = Object.values(apps).filter(a => a.in + a.out <= 100).sort((a,b)=>b.conns-a.conns);
+
+  // summary sentence
+  let txt = `Downloading <b>${fmtRate(P[0])}</b>, uploading <b>${fmtRate(P[1])}</b>.`;
+  if (active.length) {
+    const a = active[0], d = a.dests.slice().sort((x,y)=>(y.in+y.out)-(x.in+x.out))[0];
+    const dir = d.in >= d.out ? `receiving from <b>${esc(d.dest)}</b>` : `sending to <b>${esc(d.dest)}</b>`;
+    txt += ` Busiest: <b>${esc(prettyApp(a.app, proxies).name)}</b>, ${dir} at ${fmtRate(d.in+d.out)}.`;
+    txt += `<span class="muted">${active.length} app${active.length>1?"s":""} active, ${idle.length} idle with connections open.</span>`;
+  } else {
+    txt = `Quiet right now: ${fmtRate(P[0])} down, ${fmtRate(P[1])} up.<span class="muted">${idle.length} apps have connections open but aren't moving data.</span>`;
+  }
+  $("ov-summary").innerHTML = txt;
+
+  // path diagram
+  const nActive = active.length;
+  const r = (v) => `<div class="r num">↓ ${fmtRate(v[0])}<br>↑ ${fmtRate(v[1])}</div>`;
+  const exitUse = {};   // exit -> [app → dest]
+  for (const a of Object.values(apps)) for (const d of a.dests) for (const e of Object.keys(d.exits)) (exitUse[e] ||= new Set()).add(`${prettyApp(a.app, proxies).name} → ${d.dest}`);
+  const macMax = Math.max(1000, ...macs.map(i => { const v = ema.get("if:"+i.name)||[0,0]; return v[0]+v[1]; }));
+  const tiles = macs.map(i => {
+    const v = ema.get("if:"+i.name) || [0,0]; const [bg, fg] = heat(v[0]+v[1], macMax);
+    const use = [...(exitUse[i.name]||[])].slice(0,6).join("\n");
+    return `<div class="exit" style="background:${bg};color:${fg}" title="${esc(i.name)} (${esc((i.addrs||[])[0]||"")})\n↓ ${fmtRate(v[0])}  ↑ ${fmtRate(v[1])}${use?"\n\nUsed by:\n"+esc(use):""}"><div class="n">${esc(i.name.replace("rawtest","exit "))}</div><div class="v">${fmtRate(v[0]+v[1])}</div></div>`;
+  }).join("");
+  const tunName = tuns.map(i=>i.name).join(", ") || "tun";
+  const proxyName = proxies.length ? prettyApp(proxies[0], proxies).name : "proxy";
+  $("ov-path").innerHTML =
+    `<div class="stage"><div class="t">Your apps</div><div class="d">${nActive} active right now</div>${r([active.reduce((a,x)=>a+x.in,0), active.reduce((a,x)=>a+x.out,0)])}</div>` +
+    arrow(T[0]+T[1], max) +
+    `<div class="stage"><div class="t">Proxy tunnel</div><div class="d">${esc(tunName)}, handled by ${esc(proxyName)}</div>${r(T)}</div>` +
+    arrow(M[0]+M[1], max) +
+    `<div class="stage wide"><div class="t">Exits <span class="muted" style="font-weight:400">(${macs.length} macvlans; hover for who uses them)</span></div><div class="d" style="min-height:0">${r(M).replace('<div class="r num">','<div class="r num" style="display:inline">').replace("<br>"," &nbsp; ")}</div><div class="exits">${tiles}</div></div>` +
+    arrow(V[0]+V[1], max) +
+    `<div class="stage"><div class="t">VLAN 20</div><div class="d">${esc(vlans.map(i=>i.name).join(", "))}, everything passes here</div>${r(V)}</div>` +
+    arrow(P[0]+P[1], max) +
+    `<div class="stage"><div class="t">Network card</div><div class="d">${esc(phys.map(i=>i.name).join(", "))}, the cable to your router</div>${r(P)}</div>` +
+    arrow(P[0]+P[1], max) +
+    `<div class="stage" style="flex:0.6 1 0;min-width:90px"><div class="t">Internet</div></div>`;
+  const direct = [];
+  for (const a of Object.values(apps)) for (const d of a.dests) for (const e of Object.keys(d.exits)) {
+    if (by[e] && (by[e].kind === "vlan" || by[e].kind === "physical") && !proxies.includes(a.app) && d.dest !== "your router" && d.dest !== "local network")
+      direct.push(`${prettyApp(a.app, proxies).name} → ${d.dest}`);
+  }
+  $("ov-bypass").innerHTML = direct.length ? `Going straight out, skipping the proxy: ${[...new Set(direct)].slice(0,8).map(x=>`<span class="chip">${esc(x)}</span>`).join("")}` : "";
+
+  // app cards
+  const host = $("ov-cards");
+  host.innerHTML = active.length ? active.map(a => {
+    const p = prettyApp(a.app, proxies);
+    const dests = a.dests.sort((x,y)=>(y.in+y.out)-(x.in+x.out) || y.conns-x.conns).slice(0,5).map(d => {
+      const all = Object.keys(d.exits);
+      const isDirect = (e) => by[e] && (by[e].kind === "vlan" || by[e].kind === "physical");
+      const viaEx = all.filter(e => !isDirect(e) && !e.startsWith("(")).map(e => e.replace("rawtest","exit "));
+      const dirEx = all.filter(isDirect).map(e => by[e].kind === "vlan" ? "VLAN 20" : "network card");
+      const parts = [];
+      if (viaEx.length || all.some(e => e.startsWith("("))) parts.push(`via proxy → ${viaEx.length ? viaEx.join(", ") : "exit not seen"}`);
+      if (dirEx.length) parts.push(`direct on ${[...new Set(dirEx)].join(", ")}`);
+      const how = parts.join("; ");
+      const speed = d.in + d.out > 50 ? `↓ ${fmtRate(d.in)} ↑ ${fmtRate(d.out)}` : (d.udp ? "UDP, speed not measurable" : "idle");
+      return `<div class="dest"><span><b>${esc(d.dest)}</b></span><span class="num">${speed}</span>
+        <span class="w">${d.conns} connection${d.conns>1?"s":""} · ${esc(how)}</span></div>`;
+    }).join("");
+    return `<div class="card"><div class="hd"><span class="dot" style="background:${appColor(a.app)}"></span><span class="nm">${esc(p.name)}</span>${p.tag?`<span class="tag">${esc(p.tag)}</span>`:""}
+      <span class="big num">↓ ${fmtRate(a.in)} &nbsp;↑ ${fmtRate(a.out)}</span></div>
+      <canvas data-app="${esc(a.app)}"></canvas>${dests}</div>`;
+  }).join("") : `<p class="idle">Nothing is moving data right now. Open a web page or start a download and it will appear here within a second or two.</p>`;
+  host.querySelectorAll("canvas").forEach(cv => {
+    const h = (s.history.apps[cv.dataset.app] || []).slice(-60);
+    const [ctx, W, H] = setupCanvas(cv, 36);
+    const mx = Math.max(1, ...h.map(x=>x[0]+x[1]));
+    ctx.strokeStyle = css("--grid"); ctx.beginPath(); ctx.moveTo(0,H-.5); ctx.lineTo(W,H-.5); ctx.stroke();
+    ctx.fillStyle = appColor(cv.dataset.app); ctx.globalAlpha = .85;
+    const bw = W/60;
+    h.forEach((x,i) => { const v = (x[0]+x[1])/mx*(H-2); if (v>0) ctx.fillRect(W-(h.length-i)*bw+0.5, H-v, Math.max(1,bw-1), v); });
+    ctx.globalAlpha = 1;
+  });
+  $("ov-idle").innerHTML = idle.length ? `Connected but idle: ${idle.map(a=>`<span class="chip">${esc(prettyApp(a.app, proxies).name)} · ${a.conns}</span>`).join("")}` : "";
+}
+
+function render(s) {
+  const up = s.ifaces.filter(i => i.kind === "physical" || i.kind === "wifi");
+  $("tot-in").textContent = fmtRate(up.reduce((a,i)=>a+i.rx_rate,0));
+  $("tot-out").textContent = fmtRate(up.reduce((a,i)=>a+i.tx_rate,0));
+  const conns = s.conns.filter(c => showLo() || !c.internal);
+  $("tot-conns").textContent = conns.length;
+  $("tot-apps").textContent = new Set(conns.map(c=>c.app)).size;
+
+  // stable color slots: rank by recent traffic, then connection count
+  const recent = Object.entries(s.history.apps).map(([a,h]) => {
+    const tail = h.slice(-60); return [a, tail.reduce((x,v)=>x+v[0]+v[1],0)];
+  });
+  const connsBy = {}; for (const a of s.apps) connsBy[a.app] = a.conns;
+  recent.sort((x,y) => (y[1]-x[1]) || ((connsBy[y[0]]||0)-(connsBy[x[0]]||0)));
+  assignSlots(recent.map(r=>r[0]).concat(s.apps.map(a=>a.app)));
+
+  renderOverview(s);
+  if (tab === "dt") { renderFlow(s); renderAppChart(s); renderApps(s); renderLanes(s); renderConns(s); }
+}
+
+// ------------------------------------------------------------------ flow graph (3-column sankey)
+const LANE_LABEL = {physical:"physical", wifi:"wifi", vlan:"VLAN", macvlan:"macvlan", tun:"tun", bridge:"bridge", virtual:"virtual", loopback:"loopback"};
+function renderFlow(s) {
+  const svg = $("flow");
+  const W = svg.clientWidth || 1000;
+  let flows = s.flows.filter(f => showLo() || !f.internal);
+  const ifKind = {}; for (const i of s.ifaces) ifKind[i.name] = i.kind;
+
+  // fold remotes: top 22 by rate then conns, rest -> "other hosts"
+  const remAgg = {};
+  for (const f of flows) { const r = remAgg[f.remote] ||= {rate:0, conns:0}; r.rate += f.rate; r.conns += f.conns; }
+  const remKeep = new Set(Object.entries(remAgg).sort((a,b)=>(b[1].rate-a[1].rate)||(b[1].conns-a[1].conns)).slice(0,22).map(e=>e[0]));
+  const appAgg = {};
+  for (const f of flows) { const r = appAgg[f.app] ||= {rate:0, conns:0}; r.rate += f.rate; r.conns += f.conns; }
+  const appKeep = new Set(Object.entries(appAgg).sort((a,b)=>(b[1].rate-a[1].rate)||(b[1].conns-a[1].conns)).slice(0,12).map(e=>e[0]));
+  const nOtherRem = Object.keys(remAgg).length - remKeep.size;
+  const nOtherApp = Object.keys(appAgg).length - appKeep.size;
+  const OR = `other hosts (${nOtherRem})`, OA = `other apps (${nOtherApp})`;
+  const merged = {};
+  for (const f of flows) {
+    const app = appKeep.has(f.app) ? f.app : OA;
+    const rem = remKeep.has(f.remote) ? f.remote : OR;
+    const k = app + "\u0000" + f.iface + "\u0000" + rem;
+    const m = merged[k] ||= {app, iface:f.iface, remote:rem, rate:0, conns:0, apps:new Set()};
+    m.rate += f.rate; m.conns += f.conns; m.apps.add(f.app);
+  }
+  flows = Object.values(merged);
+
+  // link weight: throughput plus a small floor per connection so idle flows stay visible
+  const total = flows.reduce((a,f)=>a+f.rate,0);
+  const floor = Math.max(total, 1) * 0.004;
+  for (const f of flows) f.w = f.rate + floor * Math.min(f.conns, 3);
+
+  const cols = [{}, {}, {}];
+  const add = (c, k, w, f) => { const n = cols[c][k] ||= {key:k, w:0, rate:0, conns:0, outs:[], ins:[]}; n.w += w; n.rate += f.rate; n.conns += f.conns; return n; };
+  for (const f of flows) {
+    f.a = add(0, f.app, f.w, f); f.i = add(1, f.iface, f.w, f); f.r = add(2, f.remote, f.w, f);
+  }
+  const ifOrder = s.ifaces.map(i=>i.name);
+  const order = [
+    Object.values(cols[0]).sort((a,b)=>(a.key===OA)-(b.key===OA) || b.w-a.w),
+    Object.values(cols[1]).sort((a,b)=>ifOrder.indexOf(a.key)-ifOrder.indexOf(b.key)),
+    Object.values(cols[2]).sort((a,b)=>(a.key===OR)-(b.key===OR) || b.w-a.w),
+  ];
+  const ROW = 15, minH = 2, gap = 5;
+  // scale bands so each column fits: every node needs at least ROW px, extra height goes to throughput
+  const H = Math.max(300, Math.max(...order.map(o=>o.length)) * ROW + 160);
+  svg.setAttribute("height", H);
+  const top = 26, avail = H - top - 6, nodeW = 10;
+  const xs = [150, Math.round(W*0.5) - 5, W - 250];
+  // shared scale across columns so bands are comparable
+  const scale = Math.min(...order.map(o => Math.max(1e-9, avail - ROW*o.length) / Math.max(o.reduce((a,n)=>a+n.w,0), 1e-9)));
+  for (let c=0;c<3;c++) {
+    let y = top;
+    const adv = (n) => Math.max(ROW, Math.max(minH, n.w*scale) + gap);
+    const used = order[c].reduce((a,n)=>a+adv(n),0);
+    y += Math.max(0, (avail - used)/2);
+    for (const n of order[c]) { n.x = xs[c]; n.y = y; n.h = Math.max(minH, n.w*scale); n.oy = n.y; n.iy = n.y; y += adv(n); }
+  }
+  // link offsets, sorted so bands don't cross needlessly
+  const sortedFlows = flows.slice().sort((a,b)=>(a.i.y-b.i.y)||(a.r.y-b.r.y)||(a.a.y-b.a.y));
+  const paths = [];
+  const stroke = (f) => appColor(f.app);
+  // segment 1: app -> iface
+  for (const f of flows.slice().sort((a,b)=>(a.a.y-b.a.y)||(a.i.y-b.i.y))) {
+    const t = Math.max(1, f.w*scale); f.t = t;
+    f.y0 = f.a.oy + t/2; f.a.oy += t; f.y1 = f.i.iy + t/2; f.i.iy += t;
+  }
+  for (const n of order[1]) n.oy = n.y;
+  for (const f of sortedFlows) { const t = f.t; f.y2 = f.i.oy + t/2; f.i.oy += t; f.y3 = f.r.iy + t/2; f.r.iy += t; }
+  const curve = (x0,y0,x1,y1) => { const mx=(x0+x1)/2; return `M${x0},${y0}C${mx},${y0} ${mx},${y1} ${x1},${y1}`; };
+  let html = `<text class="colh" x="${xs[0]+nodeW}" y="14" text-anchor="end">application</text>
+    <text class="colh" x="${xs[1]+nodeW/2}" y="14" text-anchor="middle">interface</text>
+    <text class="colh" x="${xs[2]}" y="14">remote host</text>`;
+  flows.forEach((f, idx) => {
+    const c = stroke(f);
+    html += `<path class="link" data-i="${idx}" stroke="${c}" stroke-width="${f.t}" d="${curve(xs[0]+nodeW, f.y0, xs[1], f.y1)}"/>`;
+    html += `<path class="link" data-i="${idx}" stroke="${c}" stroke-width="${f.t}" d="${curve(xs[1]+nodeW, f.y2, xs[2], f.y3)}"/>`;
+  });
+  const fg = css("--text-secondary");
+  for (const n of order[0]) {
+    html += `<g class="node"><rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" fill="${appColor(n.key)}"/>
+      <text x="${n.x-6}" y="${n.y+n.h/2+4}" text-anchor="end">${esc(n.key.length>22?n.key.slice(0,21)+"…":n.key)}</text></g>`;
+  }
+  for (const n of order[1]) {
+    const k = ifKind[n.key] || "?";
+    html += `<g class="node"><rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" fill="${fg}"/>
+      <text x="${n.x+nodeW+5}" y="${n.y+n.h/2+4}">${esc(n.key)} <tspan fill="${fg}">${esc(LANE_LABEL[k]||k)}</tspan></text></g>`;
+  }
+  for (const n of order[2]) {
+    const label = n.key.length>34 ? "…"+n.key.slice(-33) : n.key;
+    html += `<g class="node"><rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" fill="${fg}"/>
+      <text x="${n.x+nodeW+5}" y="${n.y+n.h/2+4}">${esc(label)} <tspan fill="${fg}">${n.rate?fmtRate(n.rate):""}</tspan></text></g>`;
+  }
+  svg.innerHTML = html;
+  const tip = $("flow-tip");
+  svg.querySelectorAll(".link").forEach(p => {
+    p.onmousemove = (ev) => {
+      const f = flows[+p.dataset.i];
+      svg.querySelectorAll(`.link[data-i="${p.dataset.i}"]`).forEach(q=>q.classList.add("hl"));
+      tip.innerHTML = `<div><span class="dot" style="background:${appColor(f.app)}"></span><b>${esc(f.app)}</b></div>
+        <div class="muted">${f.apps.size>1?esc([...f.apps].slice(0,6).join(", "))+"<br>":""}via ${esc(f.iface)} → ${esc(f.remote)}</div>
+        <div class="row"><span>throughput</span><b class="num">${fmtRate(f.rate)}</b></div>
+        <div class="row"><span>connections</span><b class="num">${f.conns}</b></div>`;
+      const box = svg.parentElement.getBoundingClientRect();
+      tip.style.display = "block";
+      tip.style.left = Math.min(ev.clientX - box.left + 14, box.width - tip.offsetWidth - 4) + "px";
+      tip.style.top = (ev.clientY - box.top + 14) + "px";
+    };
+    p.onmouseleave = () => { tip.style.display = "none"; svg.querySelectorAll(".link.hl").forEach(q=>q.classList.remove("hl")); };
+  });
+}
+
+// ------------------------------------------------------------------ stacked app chart
+let appChartState = null;
+function renderAppChart(s) {
+  const cv = $("app-chart");
+  const [ctx, W, H] = setupCanvas(cv, 220);
+  const t = s.history.t;
+  const n = t.length;
+  const named = [...appSlot.keys()].filter(a => s.history.apps[a]);
+  const series = named.map(a => ({name:a, color:appColor(a), v: s.history.apps[a].map(x=>x[0]+x[1])}));
+  const other = new Array(n).fill(0); let hasOther = false;
+  for (const [a,h] of Object.entries(s.history.apps)) if (!appSlot.has(a)) { h.forEach((x,i)=>{ other[i]+=x[0]+x[1]; if (x[0]+x[1]) hasOther = true; }); }
+  if (hasOther) series.push({name:"other", color:css("--other"), v:other});
+  // pad series to n (left)
+  for (const se of series) while (se.v.length < n) se.v.unshift(0);
+  const stack = new Array(n).fill(0).map((_,i)=>series.reduce((a,se)=>a+se.v[i],0));
+  const max = Math.max(1, ...stack);
+  const nice = niceMax(max);
+  const pl = 64, pr = 8, pt = 8, pb = 22;
+  const pw = W-pl-pr, ph = H-pt-pb;
+  const X = (i) => pl + pw - (n-1-i)/(HIST-1)*pw;
+  const Y = (v) => pt + ph - v/nice*ph;
+  // grid + y ticks
+  ctx.font = "11px system-ui, sans-serif"; ctx.textBaseline = "middle";
+  for (let k=0;k<=4;k++) {
+    const v = nice*k/4, y = Y(v);
+    ctx.strokeStyle = k===0 ? css("--axis") : css("--grid"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pl, Math.round(y)+.5); ctx.lineTo(W-pr, Math.round(y)+.5); ctx.stroke();
+    ctx.fillStyle = css("--text-secondary"); ctx.textAlign = "right"; ctx.fillText(fmtRate(v), pl-6, y);
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const sec of [300,240,180,120,60,0]) {
+    const x = pl + pw - (sec/(s.interval||1))/(HIST-1)*pw;
+    if (x < pl) continue;
+    ctx.fillText(sec ? `-${sec/60|0}m` : "now", x, H-pb+6);
+  }
+  // areas (bottom-up), 2px surface gap between fills via stroke
+  const base = new Array(n).fill(0);
+  const surface = css("--surface-1");
+  for (const se of series) {
+    ctx.beginPath();
+    for (let i=0;i<n;i++) ctx.lineTo(X(i), Y(base[i]+se.v[i]));
+    for (let i=n-1;i>=0;i--) ctx.lineTo(X(i), Y(base[i]));
+    ctx.closePath(); ctx.fillStyle = se.color; ctx.fill();
+    ctx.strokeStyle = surface; ctx.lineWidth = 1; ctx.stroke();
+    for (let i=0;i<n;i++) base[i] += se.v[i];
+  }
+  appChartState = {series, n, X, pl, pw, t};
+  $("app-legend").innerHTML = series.map(se => `<span><i class="sw" style="background:${se.color}"></i>${esc(se.name)}</span>`).join("") || '<span>no traffic yet</span>';
+}
+const HIST = 300;
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v))); const m = v/p;
+  return (m<=1?1:m<=2?2:m<=2.5?2.5:m<=5?5:10)*p;
+}
+(() => {
+  const cv = $("app-chart"), tip = $("app-tip");
+  cv.onmousemove = (ev) => {
+    const st = appChartState; if (!st || !st.n) return;
+    const r = cv.getBoundingClientRect(); const x = ev.clientX - r.left;
+    let best = 0, bd = 1e9;
+    for (let i=0;i<st.n;i++) { const d = Math.abs(st.X(i)-x); if (d<bd) { bd=d; best=i; } }
+    const rows = st.series.map(se=>[se, se.v[best]]).filter(r=>r[1]>0).sort((a,b)=>b[1]-a[1]);
+    const tot = rows.reduce((a,r)=>a+r[1],0);
+    tip.innerHTML = `<div class="muted">${new Date(st.t[best]*1000).toLocaleTimeString()}</div>` +
+      rows.map(([se,v])=>`<div class="row"><span><span class="dot" style="background:${se.color}"></span>${esc(se.name)}</span><b class="num">${fmtRate(v)}</b></div>`).join("") +
+      `<div class="row"><span>total</span><b class="num">${fmtRate(tot)}</b></div>`;
+    tip.style.display = "block";
+    const left = st.X(best) + 12;
+    tip.style.left = (left + tip.offsetWidth > r.width ? st.X(best) - tip.offsetWidth - 12 : left) + "px";
+    tip.style.top = "10px";
+    drawCrosshair(st.X(best));
+  };
+  cv.onmouseleave = () => { tip.style.display = "none"; snap && renderAppChart(snap); };
+})();
+function drawCrosshair(x) {
+  if (!snap) return;
+  renderAppChart(snap);
+  const cv = $("app-chart"); const ctx = cv.getContext("2d");
+  ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(Math.round(x)+.5, 8); ctx.lineTo(Math.round(x)+.5, 220-22); ctx.stroke();
+}
+
+// ------------------------------------------------------------------ app table
+const appSort = {key:"rate", dir:-1};
+function renderApps(s) {
+  const rows = s.apps.map(a => ({...a, rate:a.out_rate+a.in_rate, total:a.out_total+a.in_total}))
+    .filter(a => a.conns || a.total);
+  const k = appSort.key;
+  rows.sort((a,b) => (typeof a[k]==="string" ? a[k].localeCompare(b[k]) : (a[k]-b[k]) || (a.conns-b.conns)) * appSort.dir);
+  const cols = [["app","Application"],["rate","Now","r"],["in_rate","↓ in","r"],["out_rate","↑ out","r"],["total","Total","r"],["conns","Conns","r"],["procs","Processes"]];
+  $("apps-table").innerHTML = thead(cols, appSort) + "<tbody>" + rows.map(a => {
+    const procs = (a.procs||[]).map(p=>`${p.comm||"?"}(${p.pid})`).join(", ");
+    const title = esc((a.procs||[]).map(p=>`${p.pid}: ${p.cmd||p.comm}`).join("\n") + (a.cgroup?`\ncgroup: ${a.cgroup}`:"") + (a.user?`\nuser: ${a.user}`:""));
+    return `<tr title="${title}"><td><span class="dot" style="background:${appColor(a.app)}"></span>${esc(a.app)}</td>
+      <td class="r num">${fmtRate(a.rate)}</td><td class="r num">${fmtRate(a.in_rate)}</td><td class="r num">${fmtRate(a.out_rate)}</td>
+      <td class="r num">${fmtBytes(a.total)}</td><td class="r num">${a.conns}</td><td class="muted">${esc(procs)}${a.internal_rate>0?` · host-internal ${fmtRate(a.internal_rate)}`:""}</td></tr>`;
+  }).join("") + "</tbody>";
+  bindSort($("apps-table"), appSort, () => renderApps(snap));
+}
+function thead(cols, st) {
+  return "<thead><tr>" + cols.map(([k,l,c]) => `<th data-k="${k}" class="${c||""}">${l}${st.key===k?` <span class="arrow">${st.dir<0?"▼":"▲"}</span>`:""}</th>`).join("") + "</tr></thead>";
+}
+function bindSort(table, st, rerender) {
+  table.querySelectorAll("th").forEach(th => th.onclick = () => {
+    const k = th.dataset.k;
+    if (st.key === k) st.dir = -st.dir; else { st.key = k; st.dir = ["app","iface","remote","proto","state","local","user"].includes(k) ? 1 : -1; }
+    rerender();
+  });
+}
+
+// ------------------------------------------------------------------ interface lanes
+const LANE_SECS = 120;
+let laneData = {};
+function renderLanes(s) {
+  const groups = {};
+  for (const i of s.ifaces) { if (i.kind === "loopback" && !showLo()) continue; (groups[i.kind] ||= []).push(i); }
+  const titles = {physical:"Physical uplink", wifi:"Wi-Fi", vlan:"VLAN", macvlan:"macvlan", tun:"Tunnel (tun)", bridge:"Bridge", virtual:"Other virtual", loopback:"Loopback"};
+  const host = $("lanes");
+  // build DOM once per interface set
+  const sig = s.ifaces.map(i=>i.name).join(",") + showLo();
+  if (host.dataset.sig !== sig) {
+    host.dataset.sig = sig;
+    host.innerHTML = Object.entries(groups).map(([k, list]) => `<div class="lanegroup"><h3>${titles[k]||k}</h3>` +
+      list.map(i => `<div class="lane" data-lane="${esc(i.name)}">
+        <div><div class="nm">${esc(i.name)}</div><div class="ip">${esc((i.addrs||[]).filter(a=>!a.startsWith("fe80")).join(", ") || "no address")}${i.parent?` · on ${esc(i.parent)}`:""}${i.mode?` · ${esc(i.mode)}`:""}</div></div>
+        <div class="rates num"></div><canvas data-if="${esc(i.name)}"></canvas><div class="cc num"></div></div>`).join("") + "</div>").join("");
+    host.querySelectorAll("canvas").forEach(cv => {
+      cv.onmousemove = (ev) => laneHover(cv, ev); cv.onmouseleave = () => { $("lane-tip").style.display = "none"; };
+    });
+  }
+  laneData = {};
+  const parents = new Set(s.ifaces.map(i => i.parent).filter(Boolean));
+  for (const i of s.ifaces) {
+    const row = [...host.querySelectorAll(".lane")].find(r => r.dataset.lane === i.name); if (!row) continue;
+    row.classList.toggle("down", i.state === "DOWN");
+    const h = (s.history.ifaces[i.name] || []).slice(-LANE_SECS);
+    const peak = Math.max(0, ...h.map(x=>Math.max(x[0],x[1])));
+    const meas = !parents.has(i.name) && i.rx_rate + i.tx_rate > 0 ? Math.min(100, Math.round(100*(i.tcp_in_rate+i.tcp_out_rate)/(i.rx_rate+i.tx_rate))) : null;
+    row.querySelector(".rates").innerHTML = `↓ ${fmtRate(i.rx_rate)}<br>↑ ${fmtRate(i.tx_rate)}<br><span class="muted" style="font-size:11px" title="Share of this interface's bytes that are attributed to an app via TCP socket counters. The rest is UDP/QUIC, headers, ARP/DHCP, or forwarded traffic.">peak ${fmtRate(peak)}${meas!=null?` · ${meas}% per-app`:""}</span>`;
+    row.querySelector(".cc").innerHTML = `${i.conns} conn${i.conns===1?"":"s"}<br><span style="font-size:11px">${fmtBytes(i.rx_total+i.tx_total)}</span>`;
+    const cv = row.querySelector("canvas");
+    laneData[i.name] = {h, t: s.history.t.slice(-LANE_SECS), peak};
+    drawLane(cv, h, peak);
+  }
+}
+function drawLane(cv, h, peak, hoverIdx) {
+  const [ctx, W, H] = setupCanvas(cv, 34);
+  ctx.strokeStyle = css("--grid"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, H-.5); ctx.lineTo(W, H-.5); ctx.stroke();
+  const n = h.length; if (n < 2) return;
+  const max = Math.max(peak, 1);
+  const X = (i) => W - (n-1-i) * (W/(LANE_SECS-1));
+  const Y = (v) => H - 2 - v/max*(H-4);
+  for (const [idx, col] of [[0,"--s1"],[1,"--s2"]]) {
+    ctx.strokeStyle = css(col); ctx.lineWidth = 1.5; ctx.lineJoin = "round";
+    ctx.beginPath(); h.forEach((x,i) => i ? ctx.lineTo(X(i), Y(x[idx])) : ctx.moveTo(X(i), Y(x[idx]))); ctx.stroke();
+  }
+  if (hoverIdx != null) {
+    ctx.strokeStyle = css("--text-secondary"); ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(Math.round(X(hoverIdx))+.5, 0); ctx.lineTo(Math.round(X(hoverIdx))+.5, H); ctx.stroke();
+  }
+}
+function laneHover(cv, ev) {
+  const d = laneData[cv.dataset.if]; if (!d || d.h.length < 2) return;
+  const r = cv.getBoundingClientRect(); const n = d.h.length;
+  const step = r.width/(LANE_SECS-1);
+  const i = Math.max(0, Math.min(n-1, Math.round(n-1 - (r.width - (ev.clientX - r.left))/step)));
+  drawLane(cv, d.h, d.peak, i);
+  const tip = $("lane-tip");
+  tip.innerHTML = `<div class="muted">${esc(cv.dataset.if)} · ${new Date(d.t[i]*1000).toLocaleTimeString()}</div>
+    <div class="row"><span><i class="swl" style="background:${css("--s1")}"></i> rx in</span><b class="num">${fmtRate(d.h[i][0])}</b></div>
+    <div class="row"><span><i class="swl" style="background:${css("--s2")}"></i> tx out</span><b class="num">${fmtRate(d.h[i][1])}</b></div>`;
+  tip.style.display = "block";
+  tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+  tip.style.top = (ev.clientY + 14) + "px";
+}
+
+// ------------------------------------------------------------------ connection table
+const connSort = {key:"rate", dir:-1};
+function renderConns(s) {
+  const q = $("filter").value.trim().toLowerCase();
+  let rows = s.conns.filter(c => showLo() || !c.internal).map(c => ({...c,
+    rate: (c.in_rate||0)+(c.out_rate||0), remote: (c.host || c.remote_ip) + ":" + c.remote_port,
+    total: (c.sent||0)+(c.recv||0)}));
+  if (q) rows = rows.filter(c => [c.app, c.iface, c.remote, c.remote_ip, c.local, c.proto, c.state, c.user, (c.pids||[]).join(" ")].join(" ").toLowerCase().includes(q));
+  const k = connSort.key;
+  rows.sort((a,b) => (typeof a[k]==="string" ? (a[k]||"").localeCompare(b[k]||"") : ((a[k]??-1)-(b[k]??-1)) || (a.total-b.total)) * connSort.dir);
+  $("conn-count").textContent = `${rows.length} connections`;
+  const cols = [["app","Application"],["proto","Proto"],["state","State"],["iface","Interface"],["local","Local"],["remote","Remote"],
+    ["rate","Now","r"],["in_rate","↓ in","r"],["out_rate","↑ out","r"],["total","Total","r"],["rtt","RTT","r"]];
+  $("conn-table").innerHTML = thead(cols, connSort) + "<tbody>" + rows.slice(0, 400).map(c => `<tr>
+    <td title="${esc((c.pids||[]).join(", "))}${c.user?" · "+esc(c.user):""}"><span class="dot" style="background:${appColor(c.app)}"></span>${esc(c.app)}</td>
+    <td>${c.proto}</td><td class="muted">${esc(c.state)}</td><td>${esc(c.iface)}</td><td class="num muted">${esc(c.local)}</td>
+    <td title="${esc(c.remote_ip)}">${esc(c.remote)}</td>
+    <td class="r num">${c.sent==null?'<span class="muted">n/a</span>':fmtRate(c.rate)}</td>
+    <td class="r num">${c.sent==null?"":fmtRate(c.in_rate)}</td><td class="r num">${c.sent==null?"":fmtRate(c.out_rate)}</td>
+    <td class="r num">${c.sent==null?"":fmtBytes(c.total)}</td><td class="r num muted">${c.rtt!=null?c.rtt.toFixed(0)+" ms":""}</td></tr>`).join("") + "</tbody>";
+  bindSort($("conn-table"), connSort, () => renderConns(snap));
+}
+
+poll();
+</script>
+</body>
+</html>
